@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-// import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { DISEASE_DB } from './data/diseaseDb';
 import './App.css';
