@@ -19,7 +19,7 @@ function Arrow({ color }) {
   );
 }
 
-function FlowBox({ label, sub, borderColor, bgColor, textColor, width }) {
+function FlowBox({ label, sub, notes, borderColor, bgColor, textColor, width }) {
   return (
     <div
       className="flow-box"
@@ -35,8 +35,27 @@ function FlowBox({ label, sub, borderColor, bgColor, textColor, width }) {
         {label}
       </div>
       {sub && <div className="flow-box-sub" style={{ color: textColor || borderColor }}>{sub}</div>}
+      {notes && notes.length > 0 && (
+        <div className="flow-box-refs">
+          {notes.map((note, idx) => (
+            <div key={idx} className="flow-box-ref" style={{ color: textColor || borderColor }}>
+              {note}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
+}
+
+function hexToRgba(hex, alpha) {
+  if (!hex || typeof hex !== 'string') return `rgba(160, 174, 192, ${alpha})`;
+  const normalized = hex.replace('#', '');
+  if (normalized.length !== 6) return hex;
+  const r = parseInt(normalized.slice(0, 2), 16);
+  const g = parseInt(normalized.slice(2, 4), 16);
+  const b = parseInt(normalized.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function VerticalArrow({ color }) {
@@ -129,6 +148,7 @@ function resolveCausalChain(disease, symptom) {
 function FlowRow({ disease, causes, pathos, symptom, gordons, nandas, index }) {
   const t = disease.theme;
   const delay = index * 40;
+  const pathoPositionMap = new Map(pathos.map((item, idx) => [item.id, { patho: item, idx }]));
 
   return (
     <div className="flow-row" style={{ animationDelay: `${delay}ms` }}>
@@ -157,32 +177,45 @@ function FlowRow({ disease, causes, pathos, symptom, gordons, nandas, index }) {
       <Arrow color={t.primary} />
 
       {/* 病態生理 */}
-      <div style={{ width: 170, flexShrink: 0 }}>
+      <div style={{ width: 184, flexShrink: 0 }}>
         {pathos.length > 0 ? (
-          <div className="patho-chain">
-            {pathos.map((p, i) => {
-              const prevPatho = i > 0 ? pathos[i - 1] : null;
-              const isLinkedFromPrev = prevPatho ? (p.causeIds || []).includes(prevPatho.id) : false;
+          <div
+            className="patho-group"
+            style={{
+              borderColor: hexToRgba(t.mid, 0.55),
+              backgroundColor: hexToRgba(t.mid, 0.07),
+            }}
+          >
+            <div className="patho-chain">
+              {pathos.map((p, i) => {
+                const prevPatho = i > 0 ? pathos[i - 1] : null;
+                const isLinkedFromPrev = prevPatho ? (p.causeIds || []).includes(prevPatho.id) : false;
+                const nonAdjacentUpstreams = [...new Set(p.causeIds || [])]
+                  .filter(cid => pathoPositionMap.has(cid) && (!prevPatho || cid !== prevPatho.id))
+                  .sort((a, b) => pathoPositionMap.get(a).idx - pathoPositionMap.get(b).idx)
+                  .map(cid => pathoPositionMap.get(cid).patho);
 
-              return (
-                <React.Fragment key={p.id}>
-                  {i > 0 && (
-                    isLinkedFromPrev ? (
-                      <VerticalArrow color={t.mid} />
-                    ) : (
-                      <div className="patho-branch-gap" aria-hidden="true" />
-                    )
-                  )}
-                  <FlowBox
-                    label={p.text}
-                    borderColor={t.mid}
-                    bgColor={t.light}
-                    textColor={t.dark}
-                    width={170}
-                  />
-                </React.Fragment>
-              );
-            })}
+                return (
+                  <React.Fragment key={p.id}>
+                    {i > 0 && (
+                      isLinkedFromPrev ? (
+                        <VerticalArrow color={t.mid} />
+                      ) : (
+                        <div className="patho-branch-gap" aria-hidden="true" />
+                      )
+                    )}
+                    <FlowBox
+                      label={p.text}
+                      notes={nonAdjacentUpstreams.map(u => `← ${u.text}から`)}
+                      borderColor={t.mid}
+                      bgColor={t.light}
+                      textColor={t.dark}
+                      width="100%"
+                    />
+                  </React.Fragment>
+                );
+              })}
+            </div>
           </div>
         ) : (
           <div style={{ color: '#cbd5e0', fontSize: 11, padding: '6px 8px' }}>—</div>
@@ -583,19 +616,111 @@ function App() {
                   if (!el) return;
                   const btn = document.getElementById('pdf-btn');
                   if (btn) { btn.textContent = '⏳ PDF作成中...'; btn.disabled = true; }
+                  const prevScrollTop = el.scrollTop;
+                  const prevScrollLeft = el.scrollLeft;
+                  el.classList.add('pdf-exporting');
+                  el.scrollTop = 0;
+                  el.scrollLeft = 0;
                   try {
-                    const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
-                    const imgData = canvas.toDataURL('image/png');
+                    const captureWidth = Math.max(el.scrollWidth, el.clientWidth);
+                    const captureHeight = Math.max(el.scrollHeight, el.clientHeight);
+                    const canvas = await html2canvas(el, {
+                      scale: 2,
+                      backgroundColor: '#ffffff',
+                      useCORS: true,
+                      width: captureWidth,
+                      height: captureHeight,
+                      windowWidth: captureWidth,
+                      windowHeight: captureHeight,
+                      scrollX: 0,
+                      scrollY: 0,
+                      onclone: (clonedDoc) => {
+                        const clonedEl = clonedDoc.getElementById('diagram-export-area');
+                        if (!clonedEl) return;
+                        clonedEl.classList.add('pdf-exporting');
+                        clonedEl.scrollTop = 0;
+                        clonedEl.scrollLeft = 0;
+                        clonedEl.style.overflow = 'visible';
+                        clonedEl.style.width = `${captureWidth}px`;
+                        clonedEl.style.height = 'auto';
+                        clonedEl.style.maxHeight = 'none';
+
+                        let parent = clonedEl.parentElement;
+                        while (parent && parent !== clonedDoc.body) {
+                          parent.style.overflow = 'visible';
+                          parent.style.height = 'auto';
+                          parent.style.maxHeight = 'none';
+                          parent = parent.parentElement;
+                        }
+
+                        clonedEl.querySelectorAll('.col-headers').forEach(header => {
+                          header.style.position = 'static';
+                        });
+                        clonedEl.querySelectorAll('.flow-row, .flow-arrow, .col-header-dot, .fade-in').forEach(node => {
+                          node.style.animation = 'none';
+                          node.style.animationDelay = '0s';
+                          node.style.transition = 'none';
+                          node.style.opacity = '1';
+                          node.style.transform = 'none';
+                        });
+                      },
+                    });
+
                     // Imported jsPDF from module instead of window
                     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-                    const pdfW = pdf.internal.pageSize.getWidth();
-                    const pdfH = (canvas.height * pdfW) / canvas.width;
+                    const pageW = pdf.internal.pageSize.getWidth();
+                    const pageH = pdf.internal.pageSize.getHeight();
+                    const margin = 8;
+                    const printableW = pageW - margin * 2;
+                    const printableH = pageH - margin * 2;
+
                     // jsPDF標準フォントでは日本語テキストが文字化けしやすいため、
                     // PDF上には直接文字を書かず、関連図エリアを画像として出力する。
-                    pdf.addImage(imgData, 'PNG', 0, 0, pdfW, Math.min(pdfH, pdf.internal.pageSize.getHeight()));
+                    // 縦横比を保ち、1ページに収まらない場合は複数ページに分割する。
+                    const pxPerMm = canvas.width / printableW;
+                    const maxSliceHeightPx = Math.max(1, Math.floor(printableH * pxPerMm));
+
+                    let offsetY = 0;
+                    let pageIndex = 0;
+                    while (offsetY < canvas.height) {
+                      const sliceHeightPx = Math.min(maxSliceHeightPx, canvas.height - offsetY);
+                      const pageCanvas = document.createElement('canvas');
+                      pageCanvas.width = canvas.width;
+                      pageCanvas.height = sliceHeightPx;
+
+                      const ctx = pageCanvas.getContext('2d');
+                      if (ctx) {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+                        ctx.drawImage(
+                          canvas,
+                          0, offsetY, canvas.width, sliceHeightPx,
+                          0, 0, canvas.width, sliceHeightPx
+                        );
+                      }
+
+                      const sliceImgData = pageCanvas.toDataURL('image/png');
+                      const sliceHeightMm = sliceHeightPx / pxPerMm;
+
+                      if (pageIndex > 0) {
+                        pdf.addPage();
+                      }
+                      pdf.addImage(sliceImgData, 'PNG', margin, margin, printableW, sliceHeightMm);
+
+                      pageCanvas.width = 0;
+                      pageCanvas.height = 0;
+                      offsetY += sliceHeightPx;
+                      pageIndex += 1;
+                    }
+
                     pdf.save(`看護関連図_${disease.label}.pdf`);
                   } catch(e) { console.error(e); alert('PDF出力に失敗しました。もう一度お試しください。'); }
-                  finally { if (btn) { btn.textContent = '📄 関連図をPDF出力'; btn.disabled = false; } }
+                  finally {
+                    el.classList.remove('pdf-exporting');
+                    el.scrollTop = prevScrollTop;
+                    el.scrollLeft = prevScrollLeft;
+                    if (btn) { btn.textContent = '📄 関連図をPDF出力'; btn.disabled = false; }
+                  }
                 }}
                 id="pdf-btn"
                 style={{
@@ -763,7 +888,7 @@ function App() {
                   color: '#718096',
                   marginBottom: 10
                 }}>
-                  関連図の内容量によっては、PDF内で縮小表示される場合があります。
+                  関連図が縦に長い場合は、PDF内で複数ページに分けて出力されます。
                 </div>
 
                 {/* 列ヘッダー */}
@@ -771,7 +896,7 @@ function App() {
                   {[
                     { label: '疾患・原因', color: t.primary, w: 148 },
                     { label: '', color: 'transparent', w: 30 },
-                    { label: '病態生理', color: t.mid, w: 170 },
+                    { label: '病態生理', color: t.mid, w: 184 },
                     { label: '', color: 'transparent', w: 30 },
                     { label: '症 状', color: '#d69e2e', w: 168 },
                     { label: '', color: 'transparent', w: 30 },
