@@ -297,19 +297,6 @@ function buildPdfPagePlans(canvasHeight, maxPagePx, layoutMetrics, explicitScale
     }
   }
 
-  // 3. 最終段より下のフッター表示（例：「8 フロー表示中」）
-  const footerTop = rows[rows.length - 1].bottom;
-  let footerY = footerTop;
-  while (footerY < canvasHeight) {
-    const footerRemaining = canvasHeight - footerY;
-    if (currentPage.usedHeight + footerRemaining > maxPagePx && currentPage.usedHeight > 0) {
-      pushCurrentAndStartNew();
-    }
-    const sliceH = Math.min(footerRemaining, maxPagePx - currentPage.usedHeight);
-    appendItem(footerY, sliceH, 0);
-    footerY += sliceH;
-  }
-
   if (currentPage.items.length > 0) {
     pages.push(currentPage);
   }
@@ -829,6 +816,9 @@ function App() {
                         clonedEl.querySelectorAll('.col-headers').forEach(header => {
                           header.style.position = 'static';
                         });
+                        clonedEl.querySelectorAll('.diagram-flow-count').forEach(node => {
+                          node.style.display = 'none';
+                        });
                         clonedEl.querySelectorAll('.flow-row, .flow-arrow, .col-header-dot, .fade-in').forEach(node => {
                           node.style.animation = 'none';
                           node.style.animationDelay = '0s';
@@ -1133,7 +1123,10 @@ function App() {
                   />
                 ))}
 
-                <div style={{ textAlign: 'right', fontSize: 10, color: '#cbd5e0', marginTop: 8, paddingRight: 4 }}>
+                <div
+                  className="diagram-flow-count"
+                  style={{ textAlign: 'right', fontSize: 10, color: '#cbd5e0', marginTop: 8, paddingRight: 4 }}
+                >
                   {diagramRows.length} フロー表示中
                 </div>
               </div>

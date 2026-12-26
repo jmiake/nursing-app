@@ -532,6 +532,10 @@
     position: static !important;
   }
 
+  .pdf-exporting .diagram-flow-count {
+    display: none !important;
+  }
+
   /* ===== ARROW ===== */
   .flow-arrow {
     display: flex;
