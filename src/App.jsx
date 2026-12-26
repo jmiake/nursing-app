@@ -145,6 +145,178 @@ function resolveCausalChain(disease, symptom) {
   return { pathos: orderedPathos, relatedCauseIds };
 }
 
+function buildPdfPagePlans(canvasHeight, maxPagePx, layoutMetrics, explicitScaleY) {
+  const createSimplePages = () => {
+    const pages = [];
+    let offsetY = 0;
+    while (offsetY < canvasHeight) {
+      const height = Math.min(maxPagePx, canvasHeight - offsetY);
+      pages.push({ items: [{ y: offsetY, height, gapBefore: 0 }], usedHeight: height });
+      offsetY += height;
+    }
+    return pages;
+  };
+
+  if (
+    !layoutMetrics ||
+    !layoutMetrics.header ||
+    !layoutMetrics.rows ||
+    layoutMetrics.rows.length === 0
+  ) {
+    return createSimplePages();
+  }
+
+  const scaleY = explicitScaleY || (layoutMetrics.baseHeight ? canvasHeight / layoutMetrics.baseHeight : 0);
+  if (!scaleY || scaleY <= 0) {
+    return createSimplePages();
+  }
+  const clampY = (val) => Math.max(0, Math.min(canvasHeight, val));
+
+  const headerTop = clampY(Math.floor(layoutMetrics.header.top * scaleY));
+  const headerBottom = clampY(Math.ceil(layoutMetrics.header.bottom * scaleY));
+  const headerHeight = headerBottom - headerTop;
+
+  if (headerHeight <= 0 || headerHeight >= maxPagePx) {
+    return createSimplePages();
+  }
+
+  const rows = [];
+  let prevRowEnd = headerBottom;
+  for (const r of layoutMetrics.rows) {
+    const rawTop = clampY(Math.floor(r.top * scaleY));
+    const top = Math.max(prevRowEnd, rawTop);
+    const bottom = clampY(Math.ceil(r.bottom * scaleY));
+    if (bottom > top) {
+      rows.push({ top, bottom, height: bottom - top });
+      prevRowEnd = bottom;
+    }
+  }
+
+  if (rows.length === 0) {
+    return createSimplePages();
+  }
+
+  const headerGapPx = Math.min(
+    Math.max(0, rows[0].top - headerBottom),
+    Math.floor(maxPagePx * 0.1)
+  );
+  const headerTotalPx = headerHeight + headerGapPx;
+  const maxBodyAfterHeaderPx = maxPagePx - headerTotalPx;
+  if (maxBodyAfterHeaderPx <= 0) {
+    return createSimplePages();
+  }
+
+  const pages = [];
+  let currentPage = { items: [], usedHeight: 0, hasHeader: false, hasRow: false, lastRowBottom: null };
+
+  const pushCurrentAndStartNew = () => {
+    if (currentPage.items.length > 0) {
+      pages.push(currentPage);
+    }
+    currentPage = { items: [], usedHeight: 0, hasHeader: false, hasRow: false, lastRowBottom: null };
+  };
+
+  const appendItem = (y, height, gapBefore = 0) => {
+    if (height <= 0) return;
+    currentPage.items.push({ y, height, gapBefore });
+    currentPage.usedHeight += gapBefore + height;
+  };
+
+  const appendHeader = () => {
+    appendItem(headerTop, headerHeight, 0);
+    currentPage.hasHeader = true;
+    currentPage.hasRow = false;
+    currentPage.lastRowBottom = null;
+  };
+
+  // 1. 列見出しより上の導入コンテンツ（メモ等）を配置
+  if (headerTop > 0) {
+    let introY = 0;
+    while (introY < headerTop) {
+      const remaining = maxPagePx - currentPage.usedHeight;
+      if (remaining <= 0) {
+        pushCurrentAndStartNew();
+      }
+      const sliceH = Math.min(maxPagePx - currentPage.usedHeight, headerTop - introY);
+      appendItem(introY, sliceH, 0);
+      introY += sliceH;
+    }
+  }
+
+  // 最初の見出し＋1段目が現在ページに入らない場合は、孤立見出しを避けて改ページ
+  const firstRowFitNeed = headerTotalPx + Math.min(rows[0].height, maxBodyAfterHeaderPx);
+  if (currentPage.usedHeight > 0 && currentPage.usedHeight + firstRowFitNeed > maxPagePx) {
+    pushCurrentAndStartNew();
+  }
+  appendHeader();
+
+  // 2. 各フロー段（.flow-row）を段と段の間で改ページしながら配置
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const gapBefore = currentPage.hasRow
+      ? Math.max(0, row.top - currentPage.lastRowBottom)
+      : headerGapPx;
+
+    if (row.height <= maxBodyAfterHeaderPx) {
+      if (currentPage.usedHeight + gapBefore + row.height > maxPagePx) {
+        pushCurrentAndStartNew();
+        appendHeader();
+      }
+      const appliedGap = currentPage.hasRow
+        ? Math.max(0, row.top - currentPage.lastRowBottom)
+        : headerGapPx;
+      appendItem(row.top, row.height, appliedGap);
+      currentPage.hasRow = true;
+      currentPage.lastRowBottom = row.bottom;
+    } else {
+      // 1段が1ページ（見出し付き）より高いときだけ、途中で分割を許可
+      if (currentPage.hasRow) {
+        pushCurrentAndStartNew();
+        appendHeader();
+      }
+      let segOffset = 0;
+      while (segOffset < row.height) {
+        const appliedGap = currentPage.hasRow ? 0 : headerGapPx;
+        let available = maxPagePx - currentPage.usedHeight - appliedGap;
+        if (available <= 0) {
+          pushCurrentAndStartNew();
+          appendHeader();
+          available = maxPagePx - currentPage.usedHeight - headerGapPx;
+        }
+        const segH = Math.min(available, row.height - segOffset);
+        appendItem(row.top + segOffset, segH, currentPage.hasRow ? 0 : headerGapPx);
+        currentPage.hasRow = true;
+        currentPage.lastRowBottom = row.top + segOffset + segH;
+        segOffset += segH;
+
+        if (segOffset < row.height) {
+          pushCurrentAndStartNew();
+          appendHeader();
+        }
+      }
+    }
+  }
+
+  // 3. 最終段より下のフッター表示（例：「8 フロー表示中」）
+  const footerTop = rows[rows.length - 1].bottom;
+  let footerY = footerTop;
+  while (footerY < canvasHeight) {
+    const footerRemaining = canvasHeight - footerY;
+    if (currentPage.usedHeight + footerRemaining > maxPagePx && currentPage.usedHeight > 0) {
+      pushCurrentAndStartNew();
+    }
+    const sliceH = Math.min(footerRemaining, maxPagePx - currentPage.usedHeight);
+    appendItem(footerY, sliceH, 0);
+    footerY += sliceH;
+  }
+
+  if (currentPage.items.length > 0) {
+    pages.push(currentPage);
+  }
+
+  return pages;
+}
+
 function FlowRow({ disease, causes, pathos, symptom, gordons, nandas, index }) {
   const t = disease.theme;
   const delay = index * 40;
@@ -624,6 +796,7 @@ function App() {
                   try {
                     const captureWidth = Math.max(el.scrollWidth, el.clientWidth);
                     const captureHeight = Math.max(el.scrollHeight, el.clientHeight);
+                    let layoutMetrics = null;
                     const canvas = await html2canvas(el, {
                       scale: 2,
                       backgroundColor: '#ffffff',
@@ -663,6 +836,28 @@ function App() {
                           node.style.opacity = '1';
                           node.style.transform = 'none';
                         });
+
+                        const baseRect = clonedEl.getBoundingClientRect();
+                        const headerEl = clonedEl.querySelector('.col-headers');
+                        const rowEls = Array.from(clonedEl.querySelectorAll('.flow-row'));
+                        if (baseRect.height > 0) {
+                          layoutMetrics = {
+                            baseHeight: baseRect.height,
+                            header: headerEl
+                              ? {
+                                  top: headerEl.getBoundingClientRect().top - baseRect.top,
+                                  bottom: headerEl.getBoundingClientRect().bottom - baseRect.top,
+                                }
+                              : null,
+                            rows: rowEls.map(rowEl => {
+                              const rowRect = rowEl.getBoundingClientRect();
+                              return {
+                                top: rowRect.top - baseRect.top,
+                                bottom: rowRect.bottom - baseRect.top,
+                              };
+                            }),
+                          };
+                        }
                       },
                     });
 
@@ -676,31 +871,46 @@ function App() {
 
                     // jsPDF標準フォントでは日本語テキストが文字化けしやすいため、
                     // PDF上には直接文字を書かず、関連図エリアを画像として出力する。
-                    // 縦横比を保ち、1ページに収まらない場合は複数ページに分割する。
+                    // 縦横比を保ち、各段（.flow-row）の境目で改ページし、2ページ目以降にも列見出しを付ける。
                     const pxPerMm = canvas.width / printableW;
                     const maxSliceHeightPx = Math.max(1, Math.floor(printableH * pxPerMm));
+                    const scaleY = captureHeight > 0 ? canvas.height / captureHeight : 2;
+                    const effectiveCanvasHeight =
+                      layoutMetrics && layoutMetrics.baseHeight > 0
+                        ? Math.min(canvas.height, Math.ceil(layoutMetrics.baseHeight * scaleY))
+                        : canvas.height;
 
-                    let offsetY = 0;
-                    let pageIndex = 0;
-                    while (offsetY < canvas.height) {
-                      const sliceHeightPx = Math.min(maxSliceHeightPx, canvas.height - offsetY);
+                    const pages = buildPdfPagePlans(
+                      effectiveCanvasHeight,
+                      maxSliceHeightPx,
+                      layoutMetrics,
+                      scaleY
+                    );
+
+                    pages.forEach((page, pageIndex) => {
+                      const pageCanvasHeight = Math.max(1, page.usedHeight);
                       const pageCanvas = document.createElement('canvas');
                       pageCanvas.width = canvas.width;
-                      pageCanvas.height = sliceHeightPx;
+                      pageCanvas.height = pageCanvasHeight;
 
                       const ctx = pageCanvas.getContext('2d');
                       if (ctx) {
                         ctx.fillStyle = '#ffffff';
                         ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
-                        ctx.drawImage(
-                          canvas,
-                          0, offsetY, canvas.width, sliceHeightPx,
-                          0, 0, canvas.width, sliceHeightPx
-                        );
+                        let cursorY = 0;
+                        for (const item of page.items) {
+                          cursorY += item.gapBefore || 0;
+                          ctx.drawImage(
+                            canvas,
+                            0, item.y, canvas.width, item.height,
+                            0, cursorY, canvas.width, item.height
+                          );
+                          cursorY += item.height;
+                        }
                       }
 
                       const sliceImgData = pageCanvas.toDataURL('image/png');
-                      const sliceHeightMm = sliceHeightPx / pxPerMm;
+                      const sliceHeightMm = pageCanvasHeight / pxPerMm;
 
                       if (pageIndex > 0) {
                         pdf.addPage();
@@ -709,9 +919,7 @@ function App() {
 
                       pageCanvas.width = 0;
                       pageCanvas.height = 0;
-                      offsetY += sliceHeightPx;
-                      pageIndex += 1;
-                    }
+                    });
 
                     pdf.save(`看護関連図_${disease.label}.pdf`);
                   } catch(e) { console.error(e); alert('PDF出力に失敗しました。もう一度お試しください。'); }

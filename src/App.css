@@ -528,6 +528,10 @@
     transform: none !important;
   }
 
+  .pdf-exporting .col-headers {
+    position: static !important;
+  }
+
   /* ===== ARROW ===== */
   .flow-arrow {
     display: flex;
