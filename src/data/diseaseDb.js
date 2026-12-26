@@ -180,7 +180,7 @@ export const DISEASE_DB = {
       { id: "hf_c5", text: "不整脈（心房細動・頻脈性不整脈）" },
     ],
     pathophysiology: [
-      { id: "hf_p1", text: "心ポンプ機能低下→心拍出量減少（CO↓）", causeIds: ["hf_c1","hf_c4"] },
+      { id: "hf_p1", text: "心ポンプ機能低下→心拍出量減少（CO↓）", causeIds: ["hf_c1","hf_c2","hf_c3","hf_c4","hf_c5"] },
       { id: "hf_p2", text: "前負荷増大→肺静脈圧上昇→肺うっ血", causeIds: ["hf_p1","hf_c3"] },
       { id: "hf_p3", text: "RAAS・交感神経系の代償的亢進", causeIds: ["hf_p1"] },
       { id: "hf_p4", text: "Na・水分貯留→体液過剰・浮腫形成", causeIds: ["hf_p3"] },

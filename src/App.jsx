@@ -39,7 +39,94 @@ function FlowBox({ label, sub, borderColor, bgColor, textColor, width }) {
   );
 }
 
-function FlowRow({ disease, cause, pathos, symptom, gordons, nandas, index }) {
+function VerticalArrow({ color }) {
+  return (
+    <div className="patho-arrow" aria-hidden="true">
+      <div className="patho-arrow-line" style={{ background: color }} />
+      <div className="patho-arrow-head" style={{ borderTop: `6px solid ${color}` }} />
+    </div>
+  );
+}
+
+function resolveCausalChain(disease, symptom) {
+  const pathoMap = new Map(
+    disease.pathophysiology.map((p, index) => [p.id, { patho: p, index }])
+  );
+  const causeIdSet = new Set(disease.causes.map(c => c.id));
+
+  const collectedPathoIds = new Set();
+  const relatedCauseIds = new Set();
+
+  function traverse(pathoId) {
+    if (collectedPathoIds.has(pathoId)) return;
+    const entry = pathoMap.get(pathoId);
+    if (!entry) return;
+
+    collectedPathoIds.add(pathoId);
+    for (const cid of entry.patho.causeIds || []) {
+      if (pathoMap.has(cid)) {
+        traverse(cid);
+      } else if (causeIdSet.has(cid)) {
+        relatedCauseIds.add(cid);
+      }
+    }
+  }
+
+  for (const pid of symptom.pathoIds || []) {
+    traverse(pid);
+  }
+
+  // 上流 -> 下流の順にトポロジカルソート（同順位は定義順を維持）
+  const inDegree = new Map();
+  const downstreamMap = new Map();
+  for (const pid of collectedPathoIds) {
+    inDegree.set(pid, 0);
+    downstreamMap.set(pid, []);
+  }
+
+  for (const pid of collectedPathoIds) {
+    const { patho } = pathoMap.get(pid);
+    const uniqueUpstreamIds = new Set(patho.causeIds || []);
+    for (const cid of uniqueUpstreamIds) {
+      if (collectedPathoIds.has(cid)) {
+        inDegree.set(pid, inDegree.get(pid) + 1);
+        downstreamMap.get(cid).push(pid);
+      }
+    }
+  }
+
+  const ready = [...collectedPathoIds]
+    .filter(pid => inDegree.get(pid) === 0)
+    .sort((a, b) => pathoMap.get(a).index - pathoMap.get(b).index);
+
+  const orderedPathos = [];
+  while (ready.length > 0) {
+    const currentId = ready.shift();
+    orderedPathos.push(pathoMap.get(currentId).patho);
+
+    for (const nextId of downstreamMap.get(currentId)) {
+      const nextDegree = inDegree.get(nextId) - 1;
+      inDegree.set(nextId, nextDegree);
+      if (nextDegree === 0) {
+        ready.push(nextId);
+        ready.sort((a, b) => pathoMap.get(a).index - pathoMap.get(b).index);
+      }
+    }
+  }
+
+  if (orderedPathos.length < collectedPathoIds.size) {
+    const placedIds = new Set(orderedPathos.map(p => p.id));
+    const remaining = [...collectedPathoIds]
+      .filter(pid => !placedIds.has(pid))
+      .sort((a, b) => pathoMap.get(a).index - pathoMap.get(b).index)
+      .map(pid => pathoMap.get(pid).patho);
+    orderedPathos.push(...remaining);
+  }
+
+  return { pathos: orderedPathos, relatedCauseIds };
+}
+
+function FlowRow({ disease, causes, pathos, symptom, gordons, nandas, index }) {
   const t = disease.theme;
   const delay = index * 40;
 
@@ -47,13 +134,24 @@ function FlowRow({ disease, cause, pathos, symptom, gordons, nandas, index }) {
     <div className="flow-row" style={{ animationDelay: `${delay}ms` }}>
       {/* 原因 */}
       <div style={{ width: 148, flexShrink: 0 }}>
-        <FlowBox
-          label={cause.text}
-          borderColor={t.primary}
-          bgColor={t.light}
-          textColor={t.dark}
-          width={148}
-        />
+        {causes.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {causes.map(cause => (
+              <FlowBox
+                key={cause.id}
+                label={cause.text}
+                borderColor={t.primary}
+                bgColor={t.light}
+                textColor={t.dark}
+                width={148}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="flow-box flow-box-empty" style={{ width: 148, minWidth: 148, maxWidth: 148 }}>
+            関連する原因が未選択
+          </div>
+        )}
       </div>
 
       <Arrow color={t.primary} />
@@ -61,17 +159,30 @@ function FlowRow({ disease, cause, pathos, symptom, gordons, nandas, index }) {
       {/* 病態生理 */}
       <div style={{ width: 170, flexShrink: 0 }}>
         {pathos.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {pathos.map(p => (
-              <FlowBox
-                key={p.id}
-                label={p.text}
-                borderColor={t.mid}
-                bgColor={t.light}
-                textColor={t.dark}
-                width={170}
-              />
-            ))}
+          <div className="patho-chain">
+            {pathos.map((p, i) => {
+              const prevPatho = i > 0 ? pathos[i - 1] : null;
+              const isLinkedFromPrev = prevPatho ? (p.causeIds || []).includes(prevPatho.id) : false;
+
+              return (
+                <React.Fragment key={p.id}>
+                  {i > 0 && (
+                    isLinkedFromPrev ? (
+                      <VerticalArrow color={t.mid} />
+                    ) : (
+                      <div className="patho-branch-gap" aria-hidden="true" />
+                    )
+                  )}
+                  <FlowBox
+                    label={p.text}
+                    borderColor={t.mid}
+                    bgColor={t.light}
+                    textColor={t.dark}
+                    width={170}
+                  />
+                </React.Fragment>
+              );
+            })}
           </div>
         ) : (
           <div style={{ color: '#cbd5e0', fontSize: 11, padding: '6px 8px' }}>—</div>
@@ -273,17 +384,10 @@ function App() {
     disease.symptoms.forEach(symptom => {
       if (!activeSymptomIds.has(symptom.id)) return;
 
-      const relatedPathos = disease.pathophysiology.filter(p =>
-        symptom.pathoIds.includes(p.id)
+      const { pathos: relatedPathos, relatedCauseIds } = resolveCausalChain(disease, symptom);
+      const selectedRelatedCauses = disease.causes.filter(
+        c => relatedCauseIds.has(c.id) && activeCauseIds.has(c.id)
       );
-
-      const relatedCauseIds = new Set();
-      relatedPathos.forEach(p => p.causeIds.forEach(cid => relatedCauseIds.add(cid)));
-
-      const mainCause =
-        disease.causes.find(c => relatedCauseIds.has(c.id) && activeCauseIds.has(c.id)) ||
-        disease.causes.find(c => activeCauseIds.has(c.id)) ||
-        disease.causes[0];
 
       const relatedGordon = disease.gordonPatterns.filter(g =>
         g.symptomIds.includes(symptom.id)
@@ -292,7 +396,14 @@ function App() {
         n.symptomIds.includes(symptom.id)
       );
 
-      rows.push({ id: symptom.id, cause: mainCause, pathos: relatedPathos, symptom, gordons: relatedGordon, nandas: relatedNanda });
+      rows.push({
+        id: symptom.id,
+        causes: selectedRelatedCauses,
+        pathos: relatedPathos,
+        symptom,
+        gordons: relatedGordon,
+        nandas: relatedNanda,
+      });
     });
     return rows;
   }, [disease, checkedCauses, checkedSymptoms]);
